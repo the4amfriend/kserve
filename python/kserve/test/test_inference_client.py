@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import re
+from unittest.mock import patch
 
 import httpx
 import numpy as np
@@ -21,12 +23,28 @@ import pytest_asyncio
 from opentelemetry import trace
 from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
 
-from kserve import InferenceRESTClient, InferRequest, InferInput
+from kserve import InferenceGRPCClient, InferenceRESTClient, InferRequest, InferInput
 from kserve.model_server import app as kserve_app
 from kserve.errors import UnsupportedProtocol
 from kserve.inference_client import RESTConfig
 from kserve.protocol.infer_type import RequestedOutput
 from test.test_server import DummyModel
+
+
+def test_grpc_client_preserves_shared_channel_args():
+    channel_args = [("grpc.max_send_message_length", 1024)]
+    with patch("kserve.inference_client.grpc.aio.insecure_channel") as insecure_channel:
+        InferenceGRPCClient("localhost:9000", channel_args=channel_args, retries=2)
+        InferenceGRPCClient("localhost:9000", channel_args=channel_args, retries=4)
+
+    attempts = []
+    for call in insecure_channel.call_args_list:
+        options = dict(call.kwargs["options"])
+        service_config = json.loads(options["grpc.service_config"])
+        attempts.append(service_config["methodConfig"][0]["retryPolicy"]["maxAttempts"])
+
+    assert attempts == [2, 4]
+    assert channel_args == [("grpc.max_send_message_length", 1024)]
 
 
 def _traceparent(trace_id: int, span_id: int, trace_flags: int = 1) -> str:
